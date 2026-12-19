@@ -129,6 +129,39 @@ public class AuthenticationEventSnapshotStoreTest {
     }
 
     @Test
+    public void omitsTheClaimWhenTheGrantSnapshotIsLost() {
+        Profile.configure(new CommaSeparatedListProfileConfigResolver(Profile.Feature.OIDC4AC.getVersionedKey(), ""));
+        try {
+            Map<String, Map<String, String>> snapshots = new HashMap<>();
+            KeycloakSession session = keycloakSession(snapshots);
+            UserSessionModel userSession = userSession("user-a");
+            AuthenticatedClientSessionModel clientSession = clientSession(userSession);
+            String grantId = AuthenticationEventSnapshotStore.persist(session,
+                    authenticationSession(event("pwd", "2026-07-25T12:00:00Z"), CLAIMS), userSession, clientSession, CLAIMS).orElseThrow();
+            ClientSessionContext context = clientSessionContext(clientSession);
+            AuthenticationEventSnapshotStore.attachGrant(context, grantId);
+
+            AccessToken before = new AccessToken();
+            AmrDetailsDeliveryService.applyToIdToken(session, before, context);
+            assertTrue(before.getOtherClaims().containsKey("amr_details"));
+
+            // A restart clears the in-memory snapshots but keeps the user
+            // session, whose SSO event must not stand in for the lost grant.
+            snapshots.clear();
+            assertTrue(AuthenticationEventSnapshotStore.sso(userSession).isPresent());
+
+            AccessToken idToken = new AccessToken();
+            AmrDetailsDeliveryService.applyToIdToken(session, idToken, context);
+            AccessToken userInfo = new AccessToken();
+            AmrDetailsDeliveryService.applyToUserInfo(session, userInfo, context);
+            assertFalse(idToken.getOtherClaims().containsKey("amr_details"));
+            assertFalse(userInfo.getOtherClaims().containsKey("amr_details"));
+        } finally {
+            Profile.reset();
+        }
+    }
+
+    @Test
     public void reusesSsoEventWhenAuthenticationNoteWasClearedBeforeSnapshotPersistence() {
         Map<String, Map<String, String>> snapshots = new HashMap<>();
         KeycloakSession session = keycloakSession(snapshots);
