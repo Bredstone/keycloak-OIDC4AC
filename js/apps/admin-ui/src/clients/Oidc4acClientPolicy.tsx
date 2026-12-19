@@ -24,6 +24,7 @@ import {
   DEFAULT_DISCLOSURE_MODE,
   disclosureModesFromCapabilities,
   DisclosureFields,
+  effectiveDisclosureModes,
   type Capability,
   type DisclosureMode as FieldDisclosureMode,
 } from "../authentication/policies/Oidc4acDisclosureFields";
@@ -31,6 +32,7 @@ import style from "../authentication/policies/oidc4ac-policy.module.css";
 
 type Configuration = {
   clientDisclosureModes?: Record<string, FieldDisclosureMode>;
+  realmDisclosureModes?: Record<string, FieldDisclosureMode>;
 };
 
 export function Oidc4acClientPolicy({
@@ -76,11 +78,11 @@ export function Oidc4acClientPolicy({
         const discoveredCapabilities =
           capabilitiesFromDiscovery(discoveryResponse);
         const configuredModes = configResponse.clientDisclosureModes || {};
-        const initialModes = {
-          ...disclosureModesFromCapabilities(discoveredCapabilities),
-          ...configuredModes,
-        };
         const hasOverride = Object.keys(configuredModes).length > 0;
+        const initialModes = effectiveDisclosureModes(
+          discoveredCapabilities,
+          hasOverride ? configuredModes : configResponse.realmDisclosureModes,
+        );
         setCapabilities(discoveredCapabilities);
         setOverrideRealmPolicy(hasOverride);
         setFieldModes(initialModes);

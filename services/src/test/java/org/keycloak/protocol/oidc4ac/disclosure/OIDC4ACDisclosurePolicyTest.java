@@ -107,16 +107,27 @@ public class OIDC4ACDisclosurePolicyTest {
         assertTrue(policy.allows("amr_properties.pwd_iterations"));
         assertFalse(policy.allows("amr_properties.pwd_derivation_algorithm"));
         assertFalse(policy.allows("amr_properties.unconfigured"));
-        assertTrue(policy.hasExplicitDefault("amr_metadata.issuer"));
-        assertFalse(policy.hasExplicitDefault("amr_properties.unconfigured"));
     }
 
     @Test
-    public void permissivePolicyDoesNotTreatAnUnsetFieldAsExplicitDefaultForConstrainedRequests() {
-        OIDC4ACDisclosurePolicy policy = OIDC4ACDisclosurePolicy.permissive();
+    public void unsetRealmPolicyWaitsForARequestAndUnsetClientPolicyInheritsIt() {
+        OIDC4ACDisclosurePolicy unset = OIDC4ACDisclosurePolicy.unset();
+        assertTrue(unset.allows("amr_metadata.issuer"));
+        assertFalse(unset.allowsByDefault("amr_metadata.issuer"));
 
-        assertTrue(policy.allowsByDefault("amr_metadata.issuer"));
-        assertFalse(policy.hasExplicitDefault("amr_metadata.issuer"));
+        assertTrue(OIDC4ACDisclosurePolicy.forAttributeValues("default:amr_metadata.issuer", null)
+                .allowsByDefault("amr_metadata.issuer"));
+        assertTrue(OIDC4ACDisclosurePolicy.forAttributeValues(OIDC4ACDisclosurePolicy.WILDCARD, null)
+                .allowsByDefault("amr_metadata.issuer"));
+    }
+
+    @Test
+    public void uniformPoliciesAreReportedUnderTheWildcard() {
+        assertEquals(Map.of(), OIDC4ACDisclosurePolicy.parseModes(null));
+        assertEquals(Map.of("*", OIDC4ACDisclosurePolicy.MODE_DEFAULT),
+                OIDC4ACDisclosurePolicy.parseModes(OIDC4ACDisclosurePolicy.WILDCARD));
+        assertEquals(Map.of("*", OIDC4ACDisclosurePolicy.MODE_NEVER),
+                OIDC4ACDisclosurePolicy.parseModes(OIDC4ACDisclosurePolicy.DENY_ALL));
     }
 
     @Test

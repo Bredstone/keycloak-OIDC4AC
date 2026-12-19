@@ -119,6 +119,37 @@ public class AmrDetailsProjectionTest {
 
     @Test
     @SuppressWarnings("unchecked")
+    public void unsetPolicyDisclosesOptionalFieldsOnlyWhenRequested() throws Exception {
+        AuthenticationEvent event = new AuthenticationEvent(List.of(new AuthenticationMethodExecution("pwd",
+                Instant.parse("2026-07-25T12:00:00Z"), Map.of("iss", text("local"), "location",
+                        JsonSerialization.mapper.valueToTree(Map.of("ip_address", "203.0.113.7"))),
+                Optional.of(Map.of("pwd_iterations", text("210000"))))));
+        OIDC4ACDisclosurePolicy unset = OIDC4ACDisclosurePolicy.forAttributeValues(null, null);
+        OIDC4ACDisclosurePolicy locationByDefault = OIDC4ACDisclosurePolicy.forAttributeValues(
+                "default:amr_metadata.location", null);
+
+        // Neither form names a field, so both must behave alike.
+        for (String unnamed : List.of("null", "{\"essential\":true}", "{\"amr_identifier\":{\"value\":\"pwd\"}}")) {
+            AmrDetailsClaimRequest request = AmrDetailsRequestParser.parseClaimsParameter(
+                    "{\"id_token\":{\"amr_details\":" + unnamed + "}}").idToken().orElseThrow();
+
+            Map<String, Object> detail = AmrDetailsProjection.project(request, event, unset).get(0);
+            assertEquals(Map.of("time", "2026-07-25T12:00:00Z"), detail.get("amr_metadata"));
+            assertFalse(detail.containsKey("amr_properties"));
+
+            assertEquals(Map.of("time", "2026-07-25T12:00:00Z", "location", Map.of("ip_address", "203.0.113.7")),
+                    AmrDetailsProjection.project(request, event, locationByDefault).get(0).get("amr_metadata"));
+        }
+
+        AmrDetailsClaimRequest named = AmrDetailsRequestParser.parseClaimsParameter("""
+                {"id_token":{"amr_details":{"amr_identifier":{"value":"pwd"},"amr_metadata":{"location":null}}}}
+                """).idToken().orElseThrow();
+        assertEquals(Map.of("time", "2026-07-25T12:00:00Z", "location", Map.of("ip_address", "203.0.113.7")),
+                AmrDetailsProjection.project(named, event, unset).get(0).get("amr_metadata"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
     public void perFieldModesControlDefaultAndRequestedProjection() throws Exception {
         AuthenticationEvent event = new AuthenticationEvent(List.of(new AuthenticationMethodExecution("pwd",
                 Instant.parse("2026-07-25T12:00:00Z"), Map.of("issuer", text("local")),

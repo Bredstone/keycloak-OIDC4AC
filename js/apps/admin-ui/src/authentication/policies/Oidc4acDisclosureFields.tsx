@@ -48,7 +48,7 @@ export const DISCLOSURE_MODE_OPTIONS: Array<{
   {
     value: "default",
     label: "By default",
-    description: "Include when no field-specific request is present.",
+    description: "Include even if the client does not ask for this field.",
   },
   {
     value: "requested",
@@ -116,6 +116,21 @@ export const disclosureModesFromCapabilities = (
       ),
     ]),
   );
+
+/** Modes that the server applies, including fields that the stored policy does not list. */
+export const effectiveDisclosureModes = (
+  capabilities: Capability[],
+  stored: Record<string, DisclosureMode> = {},
+): Record<string, DisclosureMode> => {
+  const { "*": uniform, ...fields } = stored;
+  const fallback =
+    uniform ??
+    (Object.keys(fields).length > 0 ? "never" : DEFAULT_DISCLOSURE_MODE);
+  return {
+    ...disclosureModesFromCapabilities(capabilities, fallback),
+    ...fields,
+  };
+};
 
 const FieldList = ({
   fields,

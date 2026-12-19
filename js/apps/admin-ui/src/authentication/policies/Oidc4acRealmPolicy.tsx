@@ -22,8 +22,8 @@ import { getAuthorizationHeaders } from "../../utils/getAuthorizationHeaders";
 import {
   capabilitiesFromDiscovery,
   DEFAULT_DISCLOSURE_MODE,
-  disclosureModesFromCapabilities,
   DisclosureFields,
+  effectiveDisclosureModes,
   type Capability,
   type DisclosureMode as FieldDisclosureMode,
 } from "./Oidc4acDisclosureFields";
@@ -75,11 +75,10 @@ export function Oidc4acRealmPolicy() {
         ]);
         const discoveredCapabilities =
           capabilitiesFromDiscovery(discoveryResponse);
-        const configuredModes = configResponse.realmDisclosureModes || {};
-        const initialModes = {
-          ...disclosureModesFromCapabilities(discoveredCapabilities),
-          ...configuredModes,
-        };
+        const initialModes = effectiveDisclosureModes(
+          discoveredCapabilities,
+          configResponse.realmDisclosureModes,
+        );
         const oidc4acEnabled = configResponse.enabled ?? true;
         setPlanner(configResponse);
         setCapabilities(discoveredCapabilities);

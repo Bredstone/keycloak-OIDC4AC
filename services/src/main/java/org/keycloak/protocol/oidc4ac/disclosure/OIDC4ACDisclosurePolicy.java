@@ -34,8 +34,10 @@ import org.keycloak.protocol.oidc4ac.request.OneOfExpression;
  * unprefixed stored entries are read as {@code default:path} during migration;
  * the Admin Console writes explicit {@code default:path},
  * {@code requested:path}, and {@code never:path} entries.
- * The wildcard ({@code *}) permits every optional field. An unset attribute is
- * permissive. Mandatory method identifiers and execution times are never
+ * The wildcard ({@code *}) discloses every optional field by default. An unset
+ * client attribute inherits the realm policy. An unset realm attribute
+ * discloses optional fields only when the RP requests them, as the Admin
+ * Console shows. Mandatory method identifiers and execution times are never
  * governed by this policy because the complete Authentication Event requires
  * them at every delivery location.</p>
  */
@@ -60,17 +62,20 @@ public final class OIDC4ACDisclosurePolicy {
     }
 
     public static OIDC4ACDisclosurePolicy forModels(RealmModel realm, ClientModel client) {
-        return new OIDC4ACDisclosurePolicy(
-                parse(realm == null ? null : realm.getAttribute(REALM_ALLOWED_ATTRIBUTE)),
-                parse(client == null ? null : client.getAttribute(CLIENT_ALLOWED_ATTRIBUTE)));
+        return forAttributeValues(
+                realm == null ? null : realm.getAttribute(REALM_ALLOWED_ATTRIBUTE),
+                client == null ? null : client.getAttribute(CLIENT_ALLOWED_ATTRIBUTE));
     }
 
-    public static OIDC4ACDisclosurePolicy permissive() {
-        return new OIDC4ACDisclosurePolicy(PolicyScope.permissive(), PolicyScope.permissive());
+    /** The policy of a realm whose administrator has not stored one yet. */
+    public static OIDC4ACDisclosurePolicy unset() {
+        return forAttributeValues(null, null);
     }
 
     public static OIDC4ACDisclosurePolicy forAttributeValues(String realmValue, String clientValue) {
-        return new OIDC4ACDisclosurePolicy(parse(realmValue), parse(clientValue));
+        return new OIDC4ACDisclosurePolicy(
+                isUnset(realmValue) ? PolicyScope.uniform(DisclosureMode.REQUESTED) : parse(realmValue),
+                isUnset(clientValue) ? PolicyScope.uniform(DisclosureMode.DEFAULT) : parse(clientValue));
     }
 
     /** Serializes the explicit per-field disclosure modes used by the Admin Console. */
@@ -87,10 +92,20 @@ public final class OIDC4ACDisclosurePolicy {
         return result.length() == 0 ? DENY_ALL : result.toString();
     }
 
-    /** Parses explicit per-field modes, also interpreting legacy allow-list entries as defaults. */
+    /**
+     * Parses explicit per-field modes, also interpreting legacy allow-list entries as defaults.
+     * A policy that treats every field alike is returned under the {@code *} key, and an unset
+     * one is empty.
+     */
     public static Map<String, String> parseModes(String value) {
+        if (isUnset(value)) {
+            return Map.of();
+        }
         PolicyScope scope = parse(value);
         Map<String, String> modes = new LinkedHashMap<>();
+        if (scope.modes().isEmpty()) {
+            modes.put(WILDCARD, scope.fallback().name().toLowerCase(Locale.ROOT));
+        }
         scope.modes().forEach((path, mode) -> modes.put(path, mode.name().toLowerCase(Locale.ROOT)));
         return modes;
     }
@@ -105,20 +120,9 @@ public final class OIDC4ACDisclosurePolicy {
         return mode(path) != DisclosureMode.NEVER;
     }
 
-    /** Returns whether an optional field is included when the request has no expression. */
+    /** Returns whether an optional field is included even if the request does not name it. */
     public boolean allowsByDefault(String path) {
         return mode(path) == DisclosureMode.DEFAULT;
-    }
-
-    /**
-     * Returns whether an administrator explicitly selected "By default" for
-     * this field. An unset policy is permissive for an unconstrained claim,
-     * but it must not silently turn a constrained request into a request for
-     * every optional value.
-     */
-    public boolean hasExplicitDefault(String path) {
-        return mode(path) == DisclosureMode.DEFAULT
-                && (realmPolicy.hasExplicitDefault(path) || clientPolicy.hasExplicitDefault(path));
     }
 
     public DisclosureMode mode(String path) {
@@ -160,15 +164,16 @@ public final class OIDC4ACDisclosurePolicy {
         return DisclosureMode.DEFAULT;
     }
 
+    private static boolean isUnset(String value) {
+        return value == null || value.isBlank();
+    }
+
     private static PolicyScope parse(String value) {
-        if (value == null || value.isBlank()) {
-            return PolicyScope.permissive();
-        }
         if (WILDCARD.equals(value.trim())) {
-            return PolicyScope.permissive();
+            return PolicyScope.uniform(DisclosureMode.DEFAULT);
         }
         if (DENY_ALL.equalsIgnoreCase(value.trim())) {
-            return PolicyScope.denyAllScope();
+            return PolicyScope.uniform(DisclosureMode.NEVER);
         }
         LinkedHashMap<String, DisclosureMode> modes = new LinkedHashMap<>();
         Arrays.stream(value.split("[,\\s]+"))
@@ -193,7 +198,8 @@ public final class OIDC4ACDisclosurePolicy {
                     // Entries written by older versions are allow-list paths.
                     modes.put(item, DisclosureMode.DEFAULT);
                 });
-        return modes.isEmpty() ? PolicyScope.permissive() : PolicyScope.configured(modes);
+        // A field missing from a stored list was never authorized by the administrator.
+        return new PolicyScope(DisclosureMode.NEVER, modes);
     }
 
     public enum DisclosureMode {
@@ -202,36 +208,18 @@ public final class OIDC4ACDisclosurePolicy {
         NEVER
     }
 
-    private record PolicyScope(boolean configured, boolean denyAll, Map<String, DisclosureMode> modes) {
+    private record PolicyScope(DisclosureMode fallback, Map<String, DisclosureMode> modes) {
 
         private PolicyScope {
             modes = Map.copyOf(modes);
         }
 
-        private static PolicyScope permissive() {
-            return new PolicyScope(false, false, Map.of());
-        }
-
-        private static PolicyScope denyAllScope() {
-            return new PolicyScope(true, true, Map.of());
-        }
-
-        private static PolicyScope configured(Map<String, DisclosureMode> modes) {
-            return new PolicyScope(true, false, modes);
+        private static PolicyScope uniform(DisclosureMode mode) {
+            return new PolicyScope(mode, Map.of());
         }
 
         private DisclosureMode mode(String path) {
-            if (!configured) {
-                return DisclosureMode.DEFAULT;
-            }
-            if (denyAll) {
-                return DisclosureMode.NEVER;
-            }
-            return modes.getOrDefault(path.toLowerCase(Locale.ROOT), DisclosureMode.NEVER);
-        }
-
-        private boolean hasExplicitDefault(String path) {
-            return configured && !denyAll && modes.get(path.toLowerCase(Locale.ROOT)) == DisclosureMode.DEFAULT;
+            return modes.getOrDefault(path.toLowerCase(Locale.ROOT), fallback);
         }
     }
 }

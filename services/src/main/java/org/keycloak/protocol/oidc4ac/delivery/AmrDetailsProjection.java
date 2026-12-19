@@ -48,7 +48,7 @@ public final class AmrDetailsProjection {
     }
 
     public static List<Map<String, Object>> project(AmrDetailsClaimRequest request, AuthenticationEvent event) {
-        return project(request, event, OIDC4ACDisclosurePolicy.permissive());
+        return project(request, event, OIDC4ACDisclosurePolicy.unset());
     }
 
     public static List<Map<String, Object>> project(AmrDetailsClaimRequest request, AuthenticationEvent event,
@@ -123,7 +123,7 @@ public final class AmrDetailsProjection {
             });
             execution.metadata().forEach((name, value) -> {
                 if (!"time".equals(name) && !metadata.containsKey(name)
-                        && policy.hasExplicitDefault("amr_metadata." + name)) {
+                        && policy.allowsByDefault("amr_metadata." + name)) {
                     metadata.put(name, jsonValue(value));
                 }
             });
@@ -140,7 +140,7 @@ public final class AmrDetailsProjection {
                 });
                 actual.forEach((name, value) -> {
                     if (!properties.containsKey(name)
-                            && policy.hasExplicitDefault("amr_properties." + name)) {
+                            && policy.allowsByDefault("amr_properties." + name)) {
                         properties.put(name, jsonValue(value));
                     }
                 });
