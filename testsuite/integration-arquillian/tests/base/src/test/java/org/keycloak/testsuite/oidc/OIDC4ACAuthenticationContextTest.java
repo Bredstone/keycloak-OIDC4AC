@@ -24,6 +24,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.keycloak.admin.client.resource.AuthenticationManagementResource;
+import org.keycloak.admin.client.resource.RealmResource;
 import org.keycloak.common.Profile;
 import org.keycloak.common.util.PemUtils;
 import org.keycloak.crypto.AesGcmContentEncryptionProvider;
@@ -37,6 +39,7 @@ import org.keycloak.representations.AccessToken;
 import org.keycloak.representations.AuthorizationResponseToken;
 import org.keycloak.representations.IDToken;
 import org.keycloak.representations.UserInfo;
+import org.keycloak.representations.idm.AuthenticationExecutionInfoRepresentation;
 import org.keycloak.representations.idm.ClientRepresentation;
 import org.keycloak.representations.idm.RealmRepresentation;
 import org.keycloak.testsuite.admin.AdminApiUtil;
@@ -50,6 +53,7 @@ import org.keycloak.testsuite.util.oauth.AuthorizationEndpointResponse;
 import org.keycloak.util.JsonSerialization;
 import org.keycloak.util.TokenUtil;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.http.impl.client.CloseableHttpClient;
 import org.apache.http.impl.client.HttpClientBuilder;
 import org.junit.Before;
@@ -69,6 +73,10 @@ public class OIDC4ACAuthenticationContextTest extends AbstractOIDCScopeTest {
 
     private static final String CLIENT_ID = "test-app";
     private static final String CLIENT_SECRET = "password";
+    private static final String FACTOR_PLANNER = "oidc4ac-factor-planner";
+    private static final String PLANNER_FLOW = "oidc4ac browser";
+    // JsonSerialization omits null members, but a null field requests disclosure.
+    private static final ObjectMapper CLAIMS_MAPPER = new ObjectMapper();
 
     @Before
     public void configureClient() {
@@ -167,6 +175,21 @@ public class OIDC4ACAuthenticationContextTest extends AbstractOIDCScopeTest {
         config.setJwksUrl(TestApplicationResourceUrls.clientJwksUri());
         clientResource.update(client);
 
+        // Without an enabled planner the realm offers informational support
+        // only and ignores the request, so no requirement could be unmet.
+        // Built-in flows cannot be changed, so a copy of the browser flow is used.
+        RealmResource realm = adminClient.realm("test");
+        AuthenticationManagementResource flows = realm.flows();
+        String browserFlow = realm.toRepresentation().getBrowserFlow();
+        flows.copy("browser", Map.of("newName", PLANNER_FLOW)).close();
+        flows.addExecution(PLANNER_FLOW + " forms", Map.of("provider", FACTOR_PLANNER));
+        AuthenticationExecutionInfoRepresentation planner = flows.getExecutions(PLANNER_FLOW + " forms").stream()
+                .filter(execution -> FACTOR_PLANNER.equals(execution.getProviderId()))
+                .findFirst().orElseThrow();
+        planner.setRequirement("REQUIRED");
+        flows.updateExecutions(PLANNER_FLOW + " forms", planner);
+        setBrowserFlow(realm, PLANNER_FLOW);
+
         try {
             String state = "oidc4ac-encrypted-error-state";
             String claims = JsonSerialization.writeValueAsString(Map.of(
@@ -196,6 +219,9 @@ public class OIDC4ACAuthenticationContextTest extends AbstractOIDCScopeTest {
             assertEquals(state, token.getOtherClaims().get("state"));
             assertTrue(((String) token.getOtherClaims().get("error_description")).length() > 0);
         } finally {
+            setBrowserFlow(realm, browserFlow);
+            flows.getFlows().stream().filter(flow -> PLANNER_FLOW.equals(flow.getAlias()))
+                    .forEach(flow -> flows.deleteFlow(flow.getId()));
             ClientRepresentation restored = clientResource.toRepresentation();
             OIDCAdvancedConfigWrapper restoredConfig = OIDCAdvancedConfigWrapper.fromClientRepresentation(restored);
             restoredConfig.setAuthorizationSignedResponseAlg(Algorithm.RS256);
@@ -207,13 +233,19 @@ public class OIDC4ACAuthenticationContextTest extends AbstractOIDCScopeTest {
         }
     }
 
+    private static void setBrowserFlow(RealmResource realm, String alias) {
+        RealmRepresentation representation = realm.toRepresentation();
+        representation.setBrowserFlow(alias);
+        realm.update(representation);
+    }
+
     private AccessTokenResponse login(Map<String, Object> claims) throws IOException {
         return login(claims, "openid");
     }
 
     private AccessTokenResponse login(Map<String, Object> claims, String scope) throws IOException {
         oauth.scope(scope);
-        String claimsJson = JsonSerialization.writeValueAsString(claims);
+        String claimsJson = CLAIMS_MAPPER.writeValueAsString(claims);
         oauth.loginForm().param(OIDCLoginProtocol.CLAIMS_PARAM, URLEncoder.encode(claimsJson, StandardCharsets.UTF_8)).open();
         loginPage.assertCurrent();
         loginPage.login("test-user@localhost", "password");
@@ -236,8 +268,7 @@ public class OIDC4ACAuthenticationContextTest extends AbstractOIDCScopeTest {
         idTokenMethod.put("amr_properties", properties);
 
         // Every method expression is subject to the same structural grammar,
-        // including when it is requested only in UserInfo.  In particular,
-        // amr_metadata.time is mandatory for each method expression.
+        // including when it is requested only in UserInfo.
         Map<String, Object> userInfoMethod = Map.of(
                 "amr_identifier", Map.of("value", "pwd"),
                 "amr_metadata", Map.of("time", Map.of("essential", true)));
