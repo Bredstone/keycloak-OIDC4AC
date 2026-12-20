@@ -123,8 +123,9 @@ export const effectiveDisclosureModes = (
   stored: Record<string, DisclosureMode> = {},
 ): Record<string, DisclosureMode> => {
   const { "*": uniform, ...fields } = stored;
+  // The policy may omit "*", although the index signature says otherwise.
   const fallback =
-    uniform ??
+    (uniform as DisclosureMode | undefined) ??
     (Object.keys(fields).length > 0 ? "never" : DEFAULT_DISCLOSURE_MODE);
   return {
     ...disclosureModesFromCapabilities(capabilities, fallback),
